@@ -1,0 +1,14 @@
+{
+  "jupyter.notebookFileRoot": "${fileDirname}",
+  "python.terminal.activateEnvironment": true,
+  "python.testing.pytestArgs": ["tests", "-q"],
+  "python.testing.pytestEnabled": true,
+  "python.testing.unittestEnabled": false,
+  "notebook.output.textLineLimit": 60,
+  "files.eol": "\n",
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.pytest_cache": true,
+    "**/.ipynb_checkpoints": true
+  }
+}
