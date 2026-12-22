@@ -12,7 +12,7 @@ The bot has **no tool that approves money**: a refund above 100 EUR stays `pendi
 ## Test locally
 
 ```bash
-.venv/bin/python scripts/check_mcp.py
+python scripts/check_mcp.py        # with the .venv active (Windows: .venv\Scripts\python.exe scripts\check_mcp.py)
 ```
 
 It starts both servers on one shared database, creates a 249 EUR refund as the customer, approves it as the human, and prints the audit log.
@@ -42,7 +42,7 @@ npx @modelcontextprotocol/inspector .venv/bin/python mcp_servers/shop_server.py
 
 ## Use them in Claude Desktop, Cursor, VS Code
 
-Settings > Developer > Edit config. Use ABSOLUTE paths:
+Settings > Developer > Edit config. Use ABSOLUTE paths. On Windows the interpreter is `C:\\path\\to\\tp-agentic-ai\\.venv\\Scripts\\python.exe` (double backslashes in JSON), on macOS/Linux `/path/to/tp-agentic-ai/.venv/bin/python`:
 
 ```json
 {

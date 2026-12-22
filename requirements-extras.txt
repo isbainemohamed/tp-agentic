@@ -1,0 +1,6 @@
+# OPTIONAL packages. Install only what you use:  python scripts/setup.py --extras
+# Kept separate so a missing wheel on a new Python version never blocks the core install.
+tiktoken                        # exact token counts in notebook 1 (an estimate is used without it)
+anthropic                       # use Claude as the LLM:  LLM_MODEL=anthropic
+weaviate-client>=4.9            # local vector DB:        docker compose up -d   +   VECTOR_STORE=weaviate
+azure-search-documents>=11.6    # Azure AI Search:        VECTOR_STORE=azure_search

@@ -1,7 +1,33 @@
-.venv/
+# Secrets: NEVER commit these
 .env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
 __pycache__/
-.ipynb_checkpoints/
+*.pyc
 .pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# Local data created while running
+*.db
+shop.db
+weaviate_data/
+
+# Node (only used by optional tooling)
 node_modules/
+
+# Old material, not part of the course any more (delete the folders, this is a safety net)
+legacy/
+scripts/deck/
+
+# OS / editor
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json

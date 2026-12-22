@@ -22,10 +22,10 @@ Think "USB-C for AI tools"."""),
     (M, """## 0. Install it locally (once)
 In a terminal, from the project folder:
 ```bash
-bash scripts/install_local.sh            # creates .venv, installs `mcp` and the rest
-.venv/bin/python scripts/check_mcp.py    # starts the server, lists tools, calls one
+python scripts/setup.py          # creates .venv, installs `mcp` and the rest (Windows, macOS, Linux)
+python scripts/check_mcp.py      # starts both servers, runs a refund end to end   (use the .venv python)
 ```
-On Colab the first cell of `00_setup_colab` already ran `pip install mcp`. Check that the SDK is importable:"""),
+On Colab the setup cell already ran `pip install mcp`. Check that the SDK is importable:"""),
     (C, '''import importlib.metadata as md
 print("mcp SDK version:", md.version("mcp"))'''),
     (M, "## 1. On the wire: no SDK\nWe start the server as a subprocess and speak JSON-RPC by hand: `initialize`, then `tools/list`. That is all MCP is at its core."),
@@ -105,7 +105,7 @@ for row in json.loads(admin.call("audit_log", {"limit": 5}))["calls"]:
 cust.close(); admin.close()'''),
     (M, """**HTTP instead of stdio.** stdio starts the server as a child process of one client. To let several clients share one running server, start it with `--http` and connect by URL:
 ```bash
-.venv/bin/python mcp_servers/shop_server.py --http        # http://127.0.0.1:8765/mcp
+python mcp_servers/shop_server.py --http        # http://127.0.0.1:8765/mcp   (run it in a terminal with the .venv active)
 ```
 ```python
 MCPConnection(url="http://127.0.0.1:8765/mcp")
@@ -115,7 +115,7 @@ It listens on `127.0.0.1` only. A server that can act must never face the intern
 Because it is a standard server, no code is needed on the client side. Add this to the app's MCP config (Claude Desktop: *Settings > Developer > Edit config*) with **absolute paths**:
 ```json
 { "mcpServers": { "novashop": {
-    "command": "/ABSOLUTE/PATH/tp-agentic-ai/.venv/bin/python",
+    "command": "/ABSOLUTE/PATH/tp-agentic-ai/.venv/bin/python",      (Windows: C:\\\\...\\\\tp-agentic-ai\\\\.venv\\\\Scripts\\\\python.exe)
     "args": ["/ABSOLUTE/PATH/tp-agentic-ai/mcp_servers/shop_server.py"] } } }
 ```
 Restart the app and ask it: *"List the orders of amina@example.com and tell me whether the oldest can be returned."* You just built a tool that a product you did not write can use. The cell below prints the config with your real paths:"""),

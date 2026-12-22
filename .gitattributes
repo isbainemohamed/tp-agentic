@@ -1,0 +1,10 @@
+# Same line endings on Windows, macOS and Linux (a CRLF in a .sh file or a notebook causes confusing errors)
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.ipynb text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.sql text eol=lf
+*.pdf binary

@@ -110,7 +110,8 @@ class AzureSearchIndex:
                                                             SearchFieldDataType, SearchIndex, SimpleField,
                                                             VectorSearch, VectorSearchProfile)
 
-        endpoint, key = os.getenv("AZURE_SEARCH_ENDPOINT"), os.getenv("AZURE_SEARCH_KEY")
+        print("heyy %s", os.getenv("AZURE_SEARCH_ENDPOINT"))
+        endpoint, key = os.getenv("AZURE_SEARCH_ENDPOINT").strip(), os.getenv("AZURE_SEARCH_KEY").strip()
         if not endpoint or not key:
             raise RuntimeError("Missing AZURE_SEARCH_ENDPOINT / AZURE_SEARCH_KEY in your .env file.")
         self.embedder = embedder

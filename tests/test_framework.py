@@ -382,6 +382,62 @@ def test_mcp_end_to_end():
     assert any(t["name"] == "lookup_order" for t in replies[1]["result"]["tools"])
 
 
+# ---------------------------------------------------------------- parsing + pricing
+def test_extractors():
+    from agentic.parsing import bullet_list, choice, number, xml_tag, xml_tags
+    assert xml_tag("<a>1</a> blah <a>2</a>", "a") == "2"                      # last one wins
+    assert xml_tag("no tags", "a", "dflt") == "dflt"
+    assert xml_tags("<r>why</r><answer>yes</answer>", ["r", "answer", "x"]) == {"r": "why", "answer": "yes", "x": None}
+    assert choice("I think this is a Shipping issue", ["billing", "shipping"]) == "shipping"
+    assert choice("no idea", ["billing"], "other") == "other"
+    assert number("Total refund: 1,250.50 EUR") == 1250.5 and number("none", -1) == -1
+    assert bullet_list("1. a\n2) b\n- c\n* d\nplain") == ["a", "b", "c", "d"]
+
+
+def test_parse_model_and_repair():
+    from typing import Literal
+
+    from pydantic import BaseModel, Field
+
+    from agentic.parsing import ParseFailure, ask_model, parse_model
+
+    class T(BaseModel):
+        intent: Literal["shipping", "billing"]
+        urgent: bool
+        note: str = Field("", max_length=10)
+
+    ok = parse_model('Sure!\n```json\n{"intent": "billing", "urgent": true}\n```', T)
+    assert ok.intent == "billing" and ok.urgent is True
+    for bad in ["no json", '{"intent": "refund", "urgent": true}', '{"intent": "billing"}']:
+        with pytest.raises(ParseFailure):
+            parse_model(bad, T)
+    # self-repair: first reply is invalid, the 2nd (after seeing the error) is valid
+    llm = MockLLM(["I don't know", '{"intent": "shipping", "urgent": false}'])
+    trace = []
+    assert ask_model(llm, "classify", T, trace=trace).intent == "shipping"
+    assert [ok for _, ok, _ in trace] == [False, True]
+    assert "rejected" in llm.calls[1][-1].content                              # the error went back to the model
+    # all attempts fail -> fallback or raise
+    dflt = T(intent="billing", urgent=False)
+    assert ask_model(MockLLM("nope"), "x", T, retries=1, fallback=dflt) is dflt
+    with pytest.raises(ParseFailure):
+        ask_model(MockLLM("nope"), "x", T, retries=1)
+
+
+def test_pricing():
+    from agentic.pricing import context_report, cost, count_tokens, lookup, monthly, window
+    assert lookup("azure:gpt-4.1-mini") == lookup("gpt-4.1-mini") != lookup("gpt-4.1")      # longest match wins
+    assert lookup("openrouter:meta-llama/llama-3.3-70b-instruct:free")[:2] == (0.0, 0.0)    # free tier
+    assert cost("gpt-4o-mini", 1_000_000, 0) == pytest.approx(0.14)
+    assert cost("gpt-4o-mini", 0, 1_000_000) == pytest.approx(0.55)
+    assert monthly("gpt-4o-mini", 1000, 0, 1000) == pytest.approx(cost("gpt-4o-mini", 1_000_000, 0))
+    assert window("gpt-4.1-mini") == 1_000_000 and window("nonsense-model") == 128_000
+    n, method = count_tokens("hello world " * 100)
+    assert 100 < n < 400 and method
+    rows = context_report("gpt-4o-mini", {"system": "x" * 400, "docs": "y" * 4000}, reserve_output=100)
+    assert rows[-1][0] == "TOTAL" and rows[-1][1] == sum(r[1] for r in rows[:-1])
+
+
 def test_back_office_and_audit():
     s = Shop()
     s.create_refund(1005, "sofia@example.com", "defect")                 # 249 EUR -> pending

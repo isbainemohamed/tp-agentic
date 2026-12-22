@@ -8,7 +8,7 @@ DATA = ROOT / "data"
 KB = DATA / "knowledge_base"
 SHOP_KB = DATA / "shop" / "kb"
 SHOP_MCP_SERVER = ROOT / "mcp_servers" / "shop_server.py"
-MCP_SERVER = ROOT / "mcp_servers" / "course_server.py"
+ADMIN_MCP_SERVER = ROOT / "mcp_servers" / "admin_server.py"
 
 
 KEYS = ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT",

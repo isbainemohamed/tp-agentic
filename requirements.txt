@@ -1,19 +1,13 @@
-# Core (everything in the course works with just these)
+# Everything the 10 notebooks need. Installed by `python scripts/setup.py`.
+# Works on Python 3.10 - 3.13 (3.14 works too, but some optional packages may not have wheels yet).
 openai>=1.50
-mcp>=1.8,<2           # 1.8+ is needed for the --http (streamable HTTP) mode of the MCP servers
+mcp>=1.8,<2            # <2 on purpose: mcp 2.x renamed FastMCP and breaks our servers
 python-dotenv
+pydantic>=2            # structured outputs (notebook 2)
+pypdf                  # read your own PDF documents
+pandas
 
-# PDF support for your own documents
-pypdf
-
-# Optional providers
-anthropic
-
-# Optional vector stores (only if you switch VECTOR_STORE in .env)
-weaviate-client>=4.9        # local Weaviate:  docker compose up -d
-azure-search-documents>=11.6  # Azure AI Search
-
-# Notebooks
+# Notebooks and tests
 jupyterlab
 ipykernel
 nbformat
