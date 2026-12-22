@@ -14,9 +14,28 @@ from contextlib import AsyncExitStack
 from .tools import Tool
 
 
+PASS_THROUGH = ("SHOP_DB", "KB_DIR", "VECTOR_STORE", "INDEX_REUSE", "EMBEDDING_MODEL", "NOVASHOP_NO_DOTENV")
+
+
+def _server_env(extra: dict | None) -> dict:
+    """The MCP SDK starts a server with a MINIMAL environment (PATH, HOME...). Forward the few variables our servers
+    read (the servers also load .env themselves), plus whatever the caller adds."""
+    import os
+    env = {k: os.environ[k] for k in PASS_THROUGH if os.environ.get(k)}
+    env.update(extra or {})
+    return env
+
+
 class MCPConnection:
-    def __init__(self, command: str, args: list[str], env: dict | None = None):
-        self.command, self.args, self.env = command, args, env
+    """stdio:  MCPConnection(sys.executable, [server.py], env={"SHOP_DB": "/tmp/shop.db"})
+    HTTP :  MCPConnection(url="http://127.0.0.1:8765/mcp")   (server started with --http)"""
+
+    def __init__(self, command: str | None = None, args: list[str] | None = None, env: dict | None = None,
+                 url: str | None = None):
+        if not command and not url:
+            raise ValueError("Give either command+args (stdio) or url (HTTP).")
+        self.command, self.args, self.url = command, args or [], url
+        self.env = _server_env(env) if command else None
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._thread.start()
@@ -28,11 +47,16 @@ class MCPConnection:
         return asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout)
 
     async def _connect(self):
-        from mcp import ClientSession, StdioServerParameters
-        from mcp.client.stdio import stdio_client
+        from mcp import ClientSession
 
-        params = StdioServerParameters(command=self.command, args=self.args, env=self.env)
-        read, write = await self._stack.enter_async_context(stdio_client(params))
+        if self.url:
+            from mcp.client.streamable_http import streamablehttp_client
+            read, write, _ = await self._stack.enter_async_context(streamablehttp_client(self.url))
+        else:
+            from mcp import StdioServerParameters
+            from mcp.client.stdio import stdio_client
+            params = StdioServerParameters(command=self.command, args=self.args, env=self.env)
+            read, write = await self._stack.enter_async_context(stdio_client(params))
         self.session = await self._stack.enter_async_context(ClientSession(read, write))
         await self.session.initialize()
 

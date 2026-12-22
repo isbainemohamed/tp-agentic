@@ -11,6 +11,7 @@ A prompt can be ignored or talked around; a tool that refuses cannot.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -24,10 +25,19 @@ AUTO_REFUND_LIMIT = 100.0          # EUR
 
 
 class Shop:
-    def __init__(self):
-        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+    def __init__(self, db_path: str | None = None):
+        """db_path=None -> private in-memory shop (notebooks, tests).
+        db_path="shop.db" -> a SQLite FILE shared by several processes, e.g. a customer MCP server and an admin MCP
+        server see the same orders and refunds. It is seeded from shop.sql the first time only."""
+        self.db = sqlite3.connect(db_path or ":memory:", check_same_thread=False, timeout=10)
         self.db.row_factory = sqlite3.Row
-        self.db.executescript(SQL.read_text(encoding="utf-8"))
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='orders'").fetchone():
+            self.db.executescript(SQL.read_text(encoding="utf-8"))
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, actor TEXT, tool TEXT, args TEXT, result TEXT);
+            CREATE TABLE IF NOT EXISTS escalations (id INTEGER PRIMARY KEY AUTOINCREMENT, reason TEXT, status TEXT DEFAULT 'open');
+        """)
+        self.db.commit()
         self.escalations: list[str] = []
 
     # ------------------------------------------------------------ helpers
@@ -114,7 +124,46 @@ class Shop:
 
     def escalate_to_human(self, reason: str) -> dict:
         self.escalations.append(reason)
+        self.db.execute("INSERT INTO escalations (reason) VALUES (?)", (reason,))
+        self.db.commit()
         return {"escalated": True, "message": "A human agent will contact the customer within 2 hours."}
+
+    def refund_status(self, order_id: int, email: str) -> dict:
+        """Customer-facing: where is my refund? (identity-checked like every other order tool)"""
+        if not self._order(order_id, email):
+            return self.DENIED
+        rows = self._q("SELECT id AS refund_id, amount, status FROM refunds WHERE order_id=? ORDER BY id", (order_id,))
+        return {"refunds": rows} if rows else {"refunds": [], "message": "No refund request for this order."}
+
+    # ------------------------------------------------------------ back office (human agents only)
+    def pending_refunds(self) -> list[dict]:
+        return self._q("SELECT r.id AS refund_id, r.order_id, r.amount, r.reason, c.email, o.product FROM refunds r "
+                       "JOIN orders o ON o.id = r.order_id JOIN customers c ON c.id = o.customer_id "
+                       "WHERE r.status = 'pending_human_approval' ORDER BY r.id")
+
+    def decide_refund(self, refund_id: int, approve: bool, note: str = "") -> dict:
+        r = self._q("SELECT * FROM refunds WHERE id = ?", (refund_id,))
+        if not r:
+            return {"error": f"Refund {refund_id} not found."}
+        if r[0]["status"] != "pending_human_approval":
+            return {"error": f"Refund {refund_id} is '{r[0]['status']}', not pending."}
+        status = "approved" if approve else "rejected"
+        self.db.execute("UPDATE refunds SET status = ? WHERE id = ?", (status, refund_id))
+        self.db.commit()
+        return {"refund_id": refund_id, "status": status, "note": note}
+
+    def open_escalations(self) -> list[dict]:
+        return self._q("SELECT * FROM escalations WHERE status = 'open' ORDER BY id")
+
+    # ------------------------------------------------------------ audit trail
+    def log_call(self, actor: str, tool: str, args, result) -> None:
+        self.db.execute("INSERT INTO audit (ts, actor, tool, args, result) VALUES (datetime('now'),?,?,?,?)",
+                        (actor, tool, json.dumps(args, default=str, ensure_ascii=False)[:300],
+                         json.dumps(result, default=str, ensure_ascii=False)[:300]))
+        self.db.commit()
+
+    def audit_log(self, limit: int = 20) -> list[dict]:
+        return self._q("SELECT ts, actor, tool, args, result FROM audit ORDER BY id DESC LIMIT ?", (limit,))
 
     # ------------------------------------------------------------ inspection (for tests / demos)
     def refunds(self) -> list[dict]:
@@ -239,6 +288,9 @@ def build_index(embedder=None, size: int = 450, overlap: int = 60, store: str | 
     if os.getenv("INDEX_REUSE") == "1" and (store or os.getenv("VECTOR_STORE", "memory")) != "memory":
         return connect_index(embedder or get_embedder(), store), []
     # folder to index: argument > $KB_DIR > the built-in NovaShop help center
-    kb = Path(folder or os.getenv("KB_DIR") or Path(__file__).resolve().parent.parent / "data" / "shop" / "kb")
+    root = Path(__file__).resolve().parent.parent
+    kb = Path(folder or os.getenv("KB_DIR") or root / "data" / "shop" / "kb")
+    if not kb.is_absolute() and not kb.exists():   # relative KB_DIR in .env: resolve from the project root (MCP servers start anywhere)
+        kb = root / kb
     chunks = build_chunks(load_documents(kb), size=size, overlap=overlap)
     return make_vector_index(chunks, embedder or get_embedder(), store), chunks

@@ -359,7 +359,8 @@ def test_mcp_end_to_end():
     from agentic.mcp_bridge import MCPConnection, raw_jsonrpc_handshake
 
     cmd, args = sys.executable, [str(ROOT / "mcp_servers" / "shop_server.py")]
-    conn = MCPConnection(cmd, args)
+    # hermetic: no .env (no Azure calls), built-in help center, offline embedder
+    conn = MCPConnection(cmd, args, env={"NOVASHOP_NO_DOTENV": "1", "KB_DIR": str(ROOT / "data" / "shop" / "kb")})
     try:
         names = {t.name for t in conn.list_tools()}
         assert {"lookup_order", "track_package", "create_refund", "escalate_to_human", "list_orders", "search_help_center"} <= names
@@ -379,3 +380,49 @@ def test_mcp_end_to_end():
     replies = raw_jsonrpc_handshake(cmd, args)
     assert replies[0]["result"]["serverInfo"]["name"] == "novashop"
     assert any(t["name"] == "lookup_order" for t in replies[1]["result"]["tools"])
+
+
+def test_back_office_and_audit():
+    s = Shop()
+    s.create_refund(1005, "sofia@example.com", "defect")                 # 249 EUR -> pending
+    pend = s.pending_refunds()
+    assert len(pend) == 1 and pend[0]["amount"] == 249.0
+    assert s.refund_status(1005, "attacker@evil.com") == Shop.DENIED      # identity check on refund status too
+    assert s.refund_status(1005, "sofia@example.com")["refunds"][0]["status"] == "pending_human_approval"
+    assert s.decide_refund(pend[0]["refund_id"], True, "ok")["status"] == "approved"
+    assert "error" in s.decide_refund(pend[0]["refund_id"], False)        # cannot decide twice
+    assert "error" in s.decide_refund(999, True)
+    s.log_call("t", "x", {"a": 1}, {"b": 2})
+    assert s.audit_log(1)[0]["actor"] == "t"
+
+
+def test_shared_sqlite_file_between_shops(tmp_path):
+    db = str(tmp_path / "shop.db")
+    a, b = Shop(db), Shop(db)                                             # two processes would do the same
+    a.create_refund(1005, "sofia@example.com", "defect")
+    assert len(b.pending_refunds()) == 1                                  # b sees what a wrote
+    b.decide_refund(1, True)
+    assert a.refund_status(1005, "sofia@example.com")["refunds"][0]["status"] == "approved"
+
+
+def test_two_mcp_servers_least_privilege(tmp_path):
+    pytest.importorskip("mcp")
+    import json
+    from agentic.mcp_bridge import MCPConnection
+
+    env = {"SHOP_DB": str(tmp_path / "shop.db"), "NOVASHOP_NO_DOTENV": "1"}
+    cust = MCPConnection(sys.executable, [str(ROOT / "mcp_servers" / "shop_server.py")], env=env)
+    adm = MCPConnection(sys.executable, [str(ROOT / "mcp_servers" / "admin_server.py")], env=env)
+    try:
+        assert "decide_refund" not in {t.name for t in cust.list_tools()}   # the chatbot cannot approve money
+        assert "decide_refund" in {t.name for t in adm.list_tools()}
+        assert "pending_human_approval" in cust.call("create_refund", {"order_id": 1005, "email": "sofia@example.com", "reason": "x"})
+        pending = json.loads(adm.call("pending_refunds"))["pending"]
+        assert len(pending) == 1
+        adm.call("decide_refund", {"refund_id": pending[0]["refund_id"], "approve": True})
+        assert "approved" in cust.call("refund_status", {"order_id": 1005, "email": "sofia@example.com"})
+        actors = {r["actor"] for r in json.loads(adm.call("audit_log"))["calls"]}
+        assert {"customer-bot", "human-agent"} <= actors
+    finally:
+        cust.close()
+        adm.close()

@@ -19,6 +19,9 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable
+from pathlib import Path
+import os
+import sys
 
 # --------------------------------------------------------------------------
 # Canonical types
@@ -132,12 +135,12 @@ def list_openrouter_free(limit: int = 15) -> list[str]:
     return free[:limit]
 
 
-def openai_client(provider: str):
+def openai_client(provider: str, embedding: bool = False):
     """Build an `openai.OpenAI` client for any OpenAI-compatible provider."""
     from openai import OpenAI  # lazy import
 
     if provider == "azure":
-        base, key = azure_settings()
+        base, key = azure_settings(embedding)
         return OpenAI(api_key=key, base_url=base)
     base_url, key_env, _ = OPENAI_COMPATIBLE[provider]
     base_url = os.getenv(f"{provider.upper()}_BASE_URL", base_url)
@@ -211,12 +214,45 @@ class OpenAICompatLLM(LLM):
 # --------------------------------------------------------------------------
 
 
-def azure_settings() -> tuple[str, str]:
-    """(base_url, api_key) for a Foundry / Azure OpenAI resource, via the OpenAI-compatible /openai/v1 route."""
-    endpoint, key = os.getenv("AZURE_OPENAI_ENDPOINT"), os.getenv("AZURE_OPENAI_API_KEY")
-    if not endpoint or not key:
-        raise RuntimeError("Missing AZURE_OPENAI_ENDPOINT / AZURE_OPENAI_API_KEY. Put them in your .env file.")
-    return os.getenv("AZURE_OPENAI_BASE_URL") or endpoint.rstrip("/") + "/openai/v1/", key
+ROOT = Path(__file__).resolve().parent.parent
+if not os.getenv("NOVASHOP_NO_DOTENV"):       # the test-suite sets it: tests must never read your real keys / settings
+    try:
+        from dotenv import dotenv_values
+
+        # Fill variables that are UNSET or EMPTY (an IDE/shell often exports empty ones), but never replace a value that
+        # was set on purpose: `LLM_MODEL=mock python ...` must beat the LLM_MODEL=azure written in .env.
+        for _k, _v in dotenv_values(ROOT / ".env").items():
+            if _v is not None and not os.environ.get(_k):
+                os.environ[_k] = _v
+    except ImportError:
+        pass
+
+
+def _clean(v: str | None) -> str:
+    return (v or "").strip().strip('"').strip("'").strip()
+
+
+def azure_settings(embedding: bool = False) -> tuple[str, str]:
+    """(base_url, api_key) for a Foundry / Azure OpenAI resource, via the OpenAI-compatible /openai/v1 route.
+
+    Forgiving: trims quotes/spaces and keeps only scheme + host of the endpoint, so a pasted Foundry *project* URL
+    (https://x.services.ai.azure.com/api/projects/p) or a full /openai/... URL still works.
+    embedding=True uses AZURE_OPENAI_EMBEDDING_ENDPOINT / _KEY when the embedding model lives in ANOTHER resource.
+    """
+    from urllib.parse import urlparse
+
+    endpoint, key = _clean(os.getenv("AZURE_OPENAI_ENDPOINT")), _clean(os.getenv("AZURE_OPENAI_API_KEY"))
+    if embedding:
+        endpoint = _clean(os.getenv("AZURE_OPENAI_EMBEDDING_ENDPOINT")) or endpoint
+        key = _clean(os.getenv("AZURE_OPENAI_EMBEDDING_KEY")) or key
+    missing = [n for n, v in (("AZURE_OPENAI_ENDPOINT", endpoint), ("AZURE_OPENAI_API_KEY", key)) if not v]
+    if missing:
+        raise RuntimeError(f"Empty or missing: {', '.join(missing)}  (read from {ROOT / '.env'}; "
+                           f".env exists: {(ROOT / '.env').exists()}). Check spelling and that the line has a value.")
+    if os.getenv("AZURE_OPENAI_BASE_URL") and not embedding:
+        return _clean(os.getenv("AZURE_OPENAI_BASE_URL")), key
+    u = urlparse(endpoint if "://" in endpoint else "https://" + endpoint)
+    return f"{u.scheme}://{u.netloc}/openai/v1/", key
 
 
 class AzureFoundryLLM(OpenAICompatLLM):
@@ -234,6 +270,16 @@ class AzureFoundryLLM(OpenAICompatLLM):
         self.spec = f"azure:{self.model}"
         self.client = openai_client("azure")
         self._reasoning = False
+
+    def chat(self, messages, tools=None, temperature=0.0, max_tokens=2048) -> LLMResponse:
+        """Azure filters some prompts (jailbreak / injection examples, violence...). Return a visible refusal instead of
+        crashing the notebook: the filter is a useful second line of defence, never a replacement for rules in code."""
+        try:
+            return super().chat(messages, tools=tools, temperature=temperature, max_tokens=max_tokens)
+        except Exception as e:  # noqa: BLE001
+            if "content management policy" in str(e) or "content_filter" in str(e):
+                return LLMResponse(Message("assistant", "[Blocked by Azure's content filter: the provider refused this prompt.]"), {})
+            raise
 
     @staticmethod
     def _adapt(kw: dict) -> dict:

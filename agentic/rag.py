@@ -122,7 +122,7 @@ class APIEmbedder:
     def __init__(self, provider: str = "openai", model: str = "text-embedding-3-small"):
         from .llm import openai_client
 
-        self.client, self.model = openai_client(provider), model
+        self.client, self.model = openai_client(provider, embedding=True), model
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         r = self.client.embeddings.create(model=self.model, input=texts)
